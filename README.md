@@ -117,7 +117,26 @@ cd build
 frontnx.exe            # Windows
 ```
 
-The browser opens automatically after 2 seconds. Environment variables are loaded from `.env` in the working directory.
+The browser opens once the server is listening. Environment variables are loaded from `.env` in the working directory.
+
+### Running more than once
+
+Starting the binary while an instance is already running replaces it: the new
+process asks the old one to shut down over a token-authenticated handshake and
+takes over the port once it is free.
+
+It only ever stops a process it can identify as FrontNX. When the port is held by
+something else, it reports the port (and the PID, if a previous instance left a
+record) and exits without touching it. To run two instances side by side, give
+each its own port:
+
+```bash
+PORT=3002 ./frontnx
+```
+
+The handshake depends on a token the binary writes for itself, so `npm run dev`
+and `node build/server/index.mjs` are unaffected and still fail with
+`EADDRINUSE` when the port is taken.
 
 ### Build via CI
 

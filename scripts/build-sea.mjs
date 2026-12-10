@@ -74,7 +74,28 @@ if (existsSync(jsdomCssPath)) {
 }
 
 const loader = readFileSync(resolve(root, 'scripts/dotenv-loader.cjs'), 'utf8');
-writeFileSync(resolve(seaDir, 'app.cjs'), loader + '\n' + bundle);
+const singleInstance = readFileSync(resolve(root, 'scripts/single-instance.cjs'), 'utf8');
+// The bundle is appended as text rather than required, so the loader cannot
+// await anything before it runs. Wrapping it in an async IIFE lets the
+// single-instance handover finish first: the port must be free before Nitro
+// binds it. `require` and `__dirname` still resolve inside the wrapper because
+// it is a closure over the CommonJS module scope.
+writeFileSync(
+  resolve(seaDir, 'app.cjs'),
+  [
+    loader,
+    singleInstance,
+    // The values arrive as parameters, not as references to the loader's
+    // globals: the bundle declares its own top-level `port`/`host`, and inside
+    // this function they would shadow the outer bindings for the whole body,
+    // leaving the handover with undefined values.
+    ';(async (_frontnxPort, _frontnxHost) => {',
+    '  await _frontnxPrepare({ port: _frontnxPort, host: _frontnxHost });',
+    '  _frontnxOpenWhenReady(_frontnxHost, _frontnxPort);',
+    bundle,
+    '})(port, host);',
+  ].join('\n')
+);
 rmSync(resolve(seaDir, 'bundle.cjs'));
 
 // 3. Generate SEA blob

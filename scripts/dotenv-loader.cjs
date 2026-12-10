@@ -1,6 +1,10 @@
-{
+// Runs first inside the standalone binary. build-sea.mjs concatenates this
+// file, then scripts/single-instance.cjs, then the Nitro bundle wrapped in an
+// async IIFE, so these globals are visible to the wrapper below. They cannot
+// collide with the bundle because it lives in its own function scope.
 const fs = require('fs');
 const path = require('path');
+
 try {
   const p = path.resolve('.env');
   const c = fs.readFileSync(p, 'utf8');
@@ -17,18 +21,14 @@ try {
       }
     }
   }
-} catch {}
-globalThis._importMeta_ = { url: 'file://' + __filename, env: process.env };
-const port = process.env.PORT || 3000;
-const host = process.env.HOST || '0.0.0.0';
-const url = `http://${host}:${port}`;
-setTimeout(() => {
-  const { execSync } = require('child_process');
-  try {
-    const cmd = process.platform === 'win32'
-      ? `start "" "${url}"`
-      : `xdg-open "${url}" 2>/dev/null || open "${url}" 2>/dev/null || sensible-browser "${url}" 2>/dev/null || true`;
-    execSync(cmd, { stdio: 'ignore', timeout: 5000, shell: true });
-  } catch {}
-}, 2000);
+} catch {
+  // No .env next to the binary: process env is the only source.
 }
+
+globalThis._importMeta_ = { url: 'file://' + __filename, env: process.env };
+
+// Consumed by the wrapper that build-sea.mjs appends below this file.
+// eslint-disable-next-line no-unused-vars
+const port = Number(process.env.PORT) || 3000;
+// eslint-disable-next-line no-unused-vars
+const host = process.env.HOST || '0.0.0.0';
