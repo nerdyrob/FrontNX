@@ -1,26 +1,51 @@
 import { Readable } from 'node:stream'
 import { readRawBodyCapped } from '~/server/utils/read-body'
 
+// Endpoints the browser may reach through this proxy. Each one is appended
+// verbatim to NUXT_PUBLIC_LLM_SERVER_BASE_URL, so the base URL alone decides
+// which API dialect is spoken:
+//   LM Studio  http://host:1234/api/v0/
+//   llama-swap http://host:8080/v1/
+//   Ollama     http://host:11434/v1/
 const ALLOWED_LM_PATHS = new Set([
-  'v0/models',
-  'v0/chat/completions',
+  'models',
+  'chat/completions',
 ])
 
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
-  const base = config.public.llmServerBaseURL.replace(/\/+$/, '')
-  const path = getRequestURL(event).pathname.replace(/^\/api\/lm\//, '')
-  const target = path.startsWith('v0/')
-    ? `${base}/api/${path}`
-    : `${base}/${path}`
+  const configuredBase = String(config.public.llmServerBaseURL ?? '').trim()
 
-  const method = event.method
+  if (!configuredBase) {
+    throw createError({
+      statusCode: 500,
+      statusMessage: 'LLM server not configured',
+      message:
+        'Set NUXT_PUBLIC_LLM_SERVER_BASE_URL to the complete API root, '
+        + 'e.g. http://localhost:1234/api/v0/ or http://localhost:8080/v1/',
+    })
+  }
+
+  // Collapse any number of trailing slashes into exactly one so that
+  // `${base}${path}` never doubles up or drops a separator. A base URL
+  // supplied without the trailing slash therefore still works.
+  const base = `${configuredBase.replace(/\/+$/, '')}/`
+
+  const requestUrl = getRequestURL(event)
+  const path = requestUrl.pathname
+    .replace(/^\/api\/lm\/?/, '')
+    .replace(/^\/+|\/+$/g, '')
 
   // Restrict proxied paths to known-safe endpoints
-  const normalizedPath = path.replace(/^api\//, '')
-  if (!ALLOWED_LM_PATHS.has(normalizedPath)) {
-    throw createError({ statusCode: 403, message: `Proxying ${path} is not allowed` })
+  if (!ALLOWED_LM_PATHS.has(path)) {
+    throw createError({ statusCode: 403, message: `Proxying ${path || '/'} is not allowed` })
   }
+
+  // The base URL is the API root, so the endpoint is appended as-is and no
+  // dialect-specific prefixing happens here.
+  const target = `${base}${path}${requestUrl.search}`
+
+  const method = event.method
 
   let body: Record<string, unknown> | undefined
   let bodyRaw: Buffer | undefined

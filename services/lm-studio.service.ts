@@ -86,7 +86,7 @@ export class LmStudioService {
   }
 
   async getModels(): Promise<ModelOption[]> {
-    const res = await fetch(`${this.baseUrl}/v0/models`, {
+    const res = await fetch(`${this.baseUrl}/models`, {
       headers: this.headers,
     })
     if (!res.ok) {
@@ -187,7 +187,7 @@ export class LmStudioService {
       ...(typeof options?.topP === 'number' ? { top_p: options.topP } : {}),
     })
 
-    const res = await fetch(`${this.baseUrl}/v0/chat/completions`, {
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: this.headers,
       body,

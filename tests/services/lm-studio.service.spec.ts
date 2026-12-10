@@ -157,7 +157,7 @@ describe('LmStudioService', () => {
       const callUrl = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][0]
       const callBody = JSON.parse((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1].body)
 
-      expect(callUrl).toBe('http://localhost:1234/api/lm/v0/chat/completions')
+      expect(callUrl).toBe('http://localhost:1234/api/lm/chat/completions')
       const userMsg = callBody.messages[callBody.messages.length - 1]
       expect(userMsg.content).toContain('[image omitted]')
       expect(userMsg.content).not.toContain(img)

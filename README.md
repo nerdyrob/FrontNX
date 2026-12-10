@@ -23,7 +23,7 @@ server/api         (Nitro routes for file I/O, LM proxy)
 ## Requirements
 
 - Node.js >= 20.19
-- An LLM server running with an OpenAI-compatible API endpoint
+- An LLM server exposing an OpenAI-compatible API (LM Studio, llama-swap, llama.cpp, vLLM, Ollama, …)
 
 ## Setup
 
@@ -41,7 +41,7 @@ cp .env.example .env
 |---|---|---|
 | `HOST` | `0.0.0.0` | Server bind address |
 | `PORT` | `3001` | Server port |
-| `LLM_SERVER_BASE_URL` | — | Base URL of the LLM server API |
+| `LLM_SERVER_BASE_URL` | — | **Complete API root** of the LLM server. The app appends `models` and `chat/completions` to it, so include the API version prefix: `http://host:1234/api/v0/` (LM Studio) or `http://host:8080/v1/` (llama-swap, llama.cpp, Ollama). Trailing slash optional. |
 | `LLM_SERVER_NAME` | — | Display name shown in UI and saved to session files |
 | `CHAT_REQUEST_TIMEOUT_MS` | `900000` | Request timeout in ms (15 minutes) |
 | `LLM_SYSTEM_PROMPT` | *(empty)* | Extra instructions appended to the built-in system prompt |
