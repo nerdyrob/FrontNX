@@ -91,6 +91,24 @@ execSync(
   { cwd: root, stdio: 'inherit' }
 );
 
+// 4b. Re-sign on macOS
+// postject rewrites the copied node binary, which invalidates the Developer ID
+// signature it shipped with. Apple Silicon refuses to execute a binary whose
+// signature is invalid ("zsh: killed"), so replace it with an ad-hoc signature.
+// See Node's SEA docs, "Note: On macOS".
+if (platform === 'darwin') {
+  console.log('[sea] Re-signing binary (ad-hoc)...');
+  const codesign = (args) => execSync(`codesign ${args} "${outputName}"`, { cwd: root, stdio: 'inherit' });
+  try {
+    codesign('--sign - --force --preserve-metadata=entitlements,requirements,flags,runtime');
+  } catch {
+    // Injection can leave nothing for --preserve-metadata to read; sign plainly.
+    console.log('[sea] Could not preserve signature metadata; signing without it...');
+    codesign('--sign - --force');
+  }
+  codesign('--verify --strict');
+}
+
 // 5. Clean up
 rmSync(resolve(seaDir, 'sea-prep.blob'));
 

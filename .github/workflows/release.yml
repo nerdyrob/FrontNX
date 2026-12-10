@@ -4,31 +4,81 @@ on:
   push:
     tags:
       - 'v*'
+  # Rebuild one platform against an existing tag without re-tagging. This is the
+  # escape hatch for a hosted-runner outage (macOS arm64 capacity is the usual
+  # culprit): build only the missing leg, and it is attached to the release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and attach assets to (e.g. v1.2.1)'
+        required: true
+        type: string
+      platform:
+        description: 'Platform to build'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - linux
+          - macos
+          - windows
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  # Resolves the platform list so `workflow_dispatch` can build a single leg.
+  plan:
+    name: Plan build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - name: Resolve platforms
+        id: matrix
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          node -e '
+            const all = [
+              { key: "linux",   os: "ubuntu-latest",  binary: "frontnx",     archive: "frontnx-linux-x64.tar.gz" },
+              { key: "macos",   os: "macos-latest",   binary: "frontnx",     archive: "frontnx-macos-arm64.tar.gz" },
+              { key: "windows", os: "windows-latest", binary: "frontnx.exe", archive: "frontnx-win-x64.zip" },
+            ];
+            const want = process.env.PLATFORM || "all";
+            const include = want === "all" ? all : all.filter((m) => m.key === want);
+            if (include.length === 0) {
+              console.error(`::error::Unknown platform "${want}"`);
+              process.exit(1);
+            }
+            const value = JSON.stringify({ include });
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, `value=${value}\n`);
+            console.log(`Building: ${value}`);
+          '
+
   build:
+    name: Build ${{ matrix.key }}
+    needs: plan
     strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            binary: frontnx
-            archive: frontnx-linux-x64.tar.gz
-            pack: tar czf
-          - os: macos-latest
-            binary: frontnx
-            archive: frontnx-macos-arm64.tar.gz
-            pack: tar czf
-          - os: windows-latest
-            binary: frontnx.exe
-            archive: frontnx-win-x64.zip
+      # Never let one platform failing cancel the others. Without this the
+      # default (true) means a macOS runner outage cancels linux and windows
+      # mid-build.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          # workflow_dispatch builds an existing tag, not the branch it ran from.
+          ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: 'npm'
@@ -49,23 +99,60 @@ jobs:
           cp -r assets/icons release/icons
 
       - name: Pack release (tar)
-        if: matrix.os != 'windows-latest'
+        if: matrix.key != 'windows'
         shell: bash
         run: |
-          cd release && ${{ matrix.pack }} ../${{ matrix.archive }} .
+          cd release && tar czf "../${{ matrix.archive }}" .
 
       - name: Pack release (zip)
-        if: matrix.os == 'windows-latest'
+        if: matrix.key == 'windows'
         shell: pwsh
-        run: |
-          cd release
-          Compress-Archive -Path * -DestinationPath ../frontnx-win-x64.zip
+        run: Compress-Archive -Path release/* -DestinationPath "${{ matrix.archive }}"
 
-      - name: Upload release asset
+      # Hand the archive to the release job instead of publishing here, so the
+      # three legs cannot race each other into a half-published release.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+          # Already compressed; re-compressing wastes minutes on ~50 MB files.
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [plan, build]
+    # Runs even when a platform failed, so whatever did build gets published and
+    # the missing asset is visible as a failed job rather than silently absent.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify artifacts
         shell: bash
         run: |
-          gh release create "${{ github.ref_name }}" "${{ matrix.archive }}" \
-            --title "${{ github.ref_name }}" --generate-notes 2>/dev/null || \
-          gh release upload "${{ github.ref_name }}" "${{ matrix.archive }}" --clobber
+          shopt -s nullglob
+          files=(dist/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No build artifacts were produced, so there is nothing to publish."
+            exit 1
+          fi
+          echo "Publishing:"
+          printf '  %s\n' "${files[@]}"
+
+      - name: Create or update release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          echo "Release $TAG now carries:"
+          gh release view "$TAG" --json assets --jq '.assets[].name'
